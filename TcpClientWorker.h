@@ -80,7 +80,7 @@ signals:
     void getChatLastMessageIdResultReceived(const QString& id, const ErrorInfo &errorInfo);
     void getChatFirstMessageIdResultReceived(const QString& id, const ErrorInfo &errorInfo);
 
-    void addChatMessageResultReceived(const ErrorInfo &errorInfo);
+    void addChatMessageResultReceived(const QString& newMessageId, const ErrorInfo &errorInfo);
     void chatHasBeenUpdated();
     void addUserResultReceived(const ErrorInfo &errorInfo);
     void serverReceivedBadRequest(const ErrorInfo& errorInfo);

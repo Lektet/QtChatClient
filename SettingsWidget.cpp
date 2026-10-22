@@ -78,6 +78,11 @@ SettingsWidget::SettingsWidget(QWidget *parent)
     widgetLayout->addLayout(buttonsLayout);
 }
 
+void SettingsWidget::showWarning(const QString& title, const QString& msg)
+{
+    QMessageBox::warning(this, title, msg);
+}
+
 void SettingsWidget::closeEvent(QCloseEvent *event)
 {
     QWidget::closeEvent(event);

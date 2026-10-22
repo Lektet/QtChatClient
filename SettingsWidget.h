@@ -17,6 +17,8 @@ class SettingsWidget : public QWidget
 public:
     explicit SettingsWidget(QWidget *parent = nullptr);
 
+    void showWarning(const QString &title, const QString &msg);
+
 signals:
     void settingsSaved(const std::set<Settings>& changedSettings);
     void canceled();

@@ -18,6 +18,8 @@ set(TS_FILES Client_en_US.ts)
 
 set(PROJECT_SOURCES
         main.cpp
+        CustomEvent.h
+        CustomEvent.cpp
         DependingWidthWidget.h
         DependingWidthWidget.cpp
         MainWidget.cpp
@@ -31,6 +33,8 @@ set(PROJECT_SOURCES
         MessageModel.cpp
         MessagesViewer.h
         MessagesViewer.cpp
+        ScrollToMessageIdEvent.h
+        ScrollToMessageIdEvent.cpp
         Settings.h
         SettingsWidget.h
         SettingsWidget.cpp

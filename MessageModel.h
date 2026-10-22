@@ -30,6 +30,10 @@ private:
 
     quint64 minId;
     quint64 maxId;
+
+    void insertMessagesAsc(MessagesDeque::iterator messagesIt,
+                           qulonglong insertPos,
+                           std::vector<ChatMessageData> newMessages);
 };
 
 #endif // MESSAGESMODEL_H

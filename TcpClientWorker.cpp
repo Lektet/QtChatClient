@@ -15,6 +15,7 @@
 #include "GetChatLastMessageIdMessage.h"
 #include "GetChatMessageIdResponse.h"
 #include "AddMessageMessage.h"
+#include "AddMessageResponseMessage.h"
 #include "NotificationMessage.h"
 #include "AddUserMessage.h"
 // #include "Result.h"
@@ -279,11 +280,11 @@ void TcpClientWorker::processMessageData(const QByteArray &data)
         }
         case MessageType::AddMessageResponse:{
             bool success = false;
-            auto responseMessage = MessageUtils::createMessageFromJson<ResponseMessage>(document, &success);
+            auto responseMessage = MessageUtils::createMessageFromJson<AddMessageResponseMessage>(document, &success);
             if(!success){
                 qWarning() << "Error parsing received message";
             }
-            emit addChatMessageResultReceived(responseMessage.getErrorInfo());
+            emit addChatMessageResultReceived(responseMessage.getMessageId(), responseMessage.getErrorInfo());
             break;
         }
         case MessageType::AddUserResponse:{

@@ -58,7 +58,7 @@ signals:
     void connectionErrorOccured(QAbstractSocket::SocketError errorCode);
 
     void chatMessagesReceived(const std::vector<ChatMessageData>& history, const ErrorInfo &errorInfo);
-    void addChatMessageResultReceived(const ErrorInfo &errorInfo);
+    void addChatMessageResultReceived(const QString& newMessageId, const ErrorInfo &errorInfo);
     void getChatMessagesNearIdResultReceived(const std::vector<ChatMessageData> messages, const ErrorInfo &errorInfo);
     void getChatLastMessageIdResultReceived(const QString& id, const ErrorInfo &errorInfo);
     void getChatFirstMessageIdResultReceived(const QString& id, const ErrorInfo &errorInfo);

@@ -176,8 +176,9 @@ private:
 
     MessagesModel* messageModel;
     std::deque<QString> availableMessageIds;
-    QString lastChatMessageId;
-    QString firstChatMessageId;
+    QString chatLastMessageId;
+    QString chatFirstMessageId;
+    QString sentMessageId;
 
     QString username;
     QString password;
@@ -215,7 +216,7 @@ private slots:
     void onGetChatFirstMessageIdResultReceived(const QString &id, const ErrorInfo& errorInfo);
     void onGetChatMessgesNearIdReceived(const std::vector<ChatMessageData> chatMessages,
                                         const ErrorInfo& errorInfo);
-    void onAddChatMessageResultReceived(const ErrorInfo &errorInfo);
+    void onAddChatMessageResultReceived(const QString& newMessageId, const ErrorInfo &errorInfo);
 
     void onChatUpdated();
     void onServerReceivedBadRequest(const ErrorInfo& errorInfo);
@@ -223,7 +224,6 @@ private slots:
     void onSettingsSaved(const std::set<Settings>& changedSettings);
     void onSettingsWidgetCanceled();
 
-    void onMessagesViewerResized();
     void onViewedMessagesChanged();
 
     void onNewUserSubmitted(const QString& username, const QString& password, const UserRole role);

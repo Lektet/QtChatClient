@@ -6,8 +6,11 @@
 #include <QDateTime>
 #include <QScrollBar>
 
-#include "DependingWidthWidget.h"
-#include "MessageLabel.h"
+#include <QSettings>
+
+#include <QEvent>
+
+#include "ScrollToMessageIdEvent.h"
 
 #include <QDebug>
 
@@ -17,7 +20,12 @@ MessagesViewer::MessagesViewer(QWidget *parent)
     : QScrollArea{parent},
     model(nullptr),
     mainWidget(new QWidget(this)),
-    mainWidgetLayout(new QVBoxLayout(mainWidget))
+    mainWidgetLayout(new QVBoxLayout(mainWidget)),
+    newMessagesAreAddedAfterCurrent(false),
+    oldScrollPos(0),
+    oldScrollMaximum(0),
+    scrollToBottom(true),
+    scrollToIndex(-1)
 {
     setWidgetResizable(true);
     setWidget(mainWidget);
@@ -26,6 +34,8 @@ MessagesViewer::MessagesViewer(QWidget *parent)
 
     connect(verticalScrollBar(), &QScrollBar::valueChanged,
             this, &MessagesViewer::onScrollbarValueChanged);
+    connect(verticalScrollBar(), &QScrollBar::rangeChanged,
+            this, &MessagesViewer::onScrollbarRangeChanged);
 }
 
 void MessagesViewer::setModel(const QAbstractListModel * modelToSet)
@@ -49,6 +59,16 @@ void MessagesViewer::setModel(const QAbstractListModel * modelToSet)
     fillFromModel();
 }
 
+QPersistentModelIndex MessagesViewer::lastViewedMessagePersistentModelIndex() const
+{
+    return viewedMessages.back()->property("modelIndex").toPersistentModelIndex();
+}
+
+QPersistentModelIndex MessagesViewer::firstViewedMessagePersistentModelIndex() const
+{
+    return viewedMessages.front()->property("modelIndex").toPersistentModelIndex();
+}
+
 std::vector<QString> MessagesViewer::viewedIds() const
 {
     std::vector<QString> ids;
@@ -70,11 +90,21 @@ std::vector<int> MessagesViewer::viewedIndexes() const
     return ids;
 }
 
-void MessagesViewer::resizeEvent(QResizeEvent *event)
+bool MessagesViewer::event(QEvent *e)
 {
-    QScrollArea::resizeEvent(event);
+    if(e->type() == ScrollToMessageIdEvent::eventType){
+        auto scrollToEvent = static_cast<ScrollToMessageIdEvent*>(e);
+        auto idToScrollTo = scrollToEvent->getId();
+        for(auto widget: messageWidgets){
+            if(widget->property("id").toString() == idToScrollTo){
+                ensureWidgetVisible(widget);
+                break;
+            }
+        }
+        return true;
+    }
 
-    emit resized();
+    return QScrollArea::event(e);
 }
 
 void MessagesViewer::fillFromModel()
@@ -97,11 +127,54 @@ void MessagesViewer::onRowsInserted(const QModelIndex &parent, int first, int la
 {
     assert(first <= messageWidgets.size());
 
-    auto itToInsert = std::next(messageWidgets.begin(), first);
+    scrollToIndex = -1;
+    scrollToBottom = false;
+
+    // auto oldScrollMaximum = mainWidget->height();
+    if(!viewedMessages.empty()){
+        auto lastViewedId = viewedMessages.back()->property("id").toString();
+        auto lastLoadedId = messageWidgets.back()->property("id").toString();
+        if(lastViewedId == lastLoadedId){
+            scrollToBottom = true;
+        }
+        else{
+            if(last == model->rowCount() - 1){
+                QSettings settings;
+                auto username = settings.value("username").toString();
+                for(int i = first; i <= last; ++i){
+                    if(model->index(i).data(MessageDataRole::Username).toString() == username){
+                        scrollToIndex = i;
+                    }
+                }
+            }
+            if(scrollToIndex < 0){
+                auto lastViewedMessageModelIndex = viewedMessages.back()->property("modelIndex").toPersistentModelIndex();
+                newMessagesAreAddedAfterCurrent = first > lastViewedMessageModelIndex.row();
+            }
+        }
+    }
+    else{
+        scrollToBottom = true;
+    }
+
+    std::list<QWidget*>::iterator itToInsert;
+    if(last == model->rowCount() - 1){
+        itToInsert = messageWidgets.end();
+    }
+    else{
+        itToInsert = std::next(messageWidgets.begin(), first + 1);
+    }
+
+    qDebug() << "model.rowCount(): " << model->rowCount();
     for(auto i = last; i >= first; --i){
         auto newMessageWidget = createMessageWidget(model->index(i,0));
         itToInsert = messageWidgets.insert(itToInsert, newMessageWidget);
         mainWidgetLayout->insertWidget(first, newMessageWidget);
+
+        qDebug() << "Inserted from model row: " << i
+                 << ", with id: " << model->index(i).data(MessageDataRole::Id).toString()
+                 << ", with text: " << model->index(i).data(MessageDataRole::Text).toString()
+                 << ", at: " << first;
     }
 }
 
@@ -134,13 +207,19 @@ void MessagesViewer::onDataChanged(const QModelIndex &topLeft, const QModelIndex
 
 void MessagesViewer::onScrollbarValueChanged(int value)
 {
+    oldScrollPos = value;
+
     std::vector<QWidget*> newViwedWidgets;
-    auto messages =  mainWidget->findChildren<QWidget*>();
     bool viewedWidgetsChanged = false;
     auto oldViwedIt = viewedMessages.begin();
-    for(const auto widget: messages){
+    for(const auto widget: messageWidgets){
         if(!widget->visibleRegion().isEmpty()){
             newViwedWidgets.push_back(widget);
+
+            if(viewedMessages.empty()){
+                viewedWidgetsChanged = true;
+                continue;
+            }
 
             if((*oldViwedIt) != widget){
                 viewedWidgetsChanged = true;
@@ -153,6 +232,23 @@ void MessagesViewer::onScrollbarValueChanged(int value)
         viewedMessages = newViwedWidgets;
         emit viewedMessagesChanged();
     }
+}
+
+void MessagesViewer::onScrollbarRangeChanged(int min, int max)
+{
+    if(scrollToBottom){
+        verticalScrollBar()->setValue(max);
+    }
+    else if(scrollToIndex >= 0){
+        ensureWidgetVisible(*std::next(messageWidgets.begin(), scrollToIndex));
+    }
+    else if(newMessagesAreAddedAfterCurrent){
+        verticalScrollBar()->setValue(oldScrollPos);
+    }
+    else{
+        verticalScrollBar()->setValue(verticalScrollBar()->value() + max - oldScrollMaximum);
+    }
+    oldScrollMaximum = max;
 }
 
 QWidget* MessagesViewer::createMessageWidget(const QModelIndex &modelIndex)

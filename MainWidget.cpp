@@ -27,6 +27,8 @@
 #include "ErrorInfo.h"
 #include "UserRole.h"
 
+#include "ScrollToMessageIdEvent.h"
+
 #include <QDebug>
 
 const QString MESSAGE_USERNAME_KEY = "Username";
@@ -38,7 +40,7 @@ const QString CHAT_HISTORY_VIEW_STYLE = "QListView::item:selected{"
                                         "selection-background-color: rgb(128,128,255);"
                                         "}";
 
-const int PRELOAD_IDS_COUNT = 10;
+const int PRELOAD_MESSAGES_NUMBER = 10;
 
 const std::set<Settings> settingsRequiringReconnect = {
     Settings::Username,
@@ -57,6 +59,10 @@ bool reconnectRequiredForSettings(const std::set<Settings>& settings){
     }
     return false;
 };
+
+void writeWarningToConsole(const char *title, const char *msg, const ErrorInfo& errorInfo){
+    qWarning() << msg << " Error: " << errorInfo;
+}
 
 MainWidget::MainWidget(QWidget *parent)
     : QWidget(parent),
@@ -97,6 +103,9 @@ MainWidget::MainWidget(QWidget *parent)
 
     connect(userManagmentWidget, &UserManagmentWidget::newUserSubmitted,
             this, &MainWidget::onNewUserSubmitted);
+
+    connect(messagesViewer, &MessagesViewer::viewedMessagesChanged,
+            this, &MainWidget::onViewedMessagesChanged);
 
     connect(tcpClient, &TcpClient::newSessionRequestResultReceived,
             this, &MainWidget::onNewSessionRequestResultReceived);
@@ -231,12 +240,13 @@ void MainWidget::onSendButtonPressed()
         return;
     }
 
+    finishRequest();
     NewChatMessageData message(username, messageField->toPlainText());
     auto request = std::make_unique<SendMessageRequest>(std::move(message));
     pushRequest(std::move(request));
 }
 
-void MainWidget::onAddChatMessageResultReceived(const ErrorInfo &errorInfo)
+void MainWidget::onAddChatMessageResultReceived(const QString &newMessageId, const ErrorInfo &errorInfo)
 {
     if(currentRequest == nullptr || currentRequest->type != RequestType::SendMessage){
         qWarning() << "Unexpected call!";
@@ -245,10 +255,23 @@ void MainWidget::onAddChatMessageResultReceived(const ErrorInfo &errorInfo)
 
     if(errorInfo.errorCode != ErrorCode::NoError){
         warn(this, "Message sending error", "Failed to send message", errorInfo);
+        finishRequest();
+        return;
     }
     else{
         qInfo() << "Chat message sent successfully";
     }
+
+    qDebug() << "newMessageId: " << newMessageId;
+
+    if(newMessageId.isEmpty()){
+        qWarning() << "Received sent message id is invalid!";
+        finishRequest();
+        return;
+    }
+
+    sentMessageId = newMessageId;
+    // messagesViewer->setMsgIdToScrollTo(sentMessageId);
 
     finishRequest();
 }
@@ -293,7 +316,9 @@ void MainWidget::onNewSessionRequestResultReceived(const QUuid &receivedUserId,
             else{
                 errorMsg = "Login error";
             }
-            warn(settingsWidget.get(), "Login error", errorMsg, errorInfo);
+            writeWarningToConsole("Login error", errorMsg, errorInfo);
+            settingsWidget->show();
+            settingsWidget->showWarning(tr("Login error"), tr(errorMsg));
         }
 
         currentRequest = nullptr;
@@ -361,11 +386,11 @@ void MainWidget::onGetChatMessagesReceived(const std::vector<ChatMessageData> ch
     messageModel->setMessages(std::move(chatHistory));
     messagesViewer->setModel(messageModel);
     messagesViewer->updateGeometry();
-    connect(messagesViewer, &MessagesViewer::resized,
-            this, &MainWidget::onMessagesViewerResized);
-    connect(messagesViewer, &MessagesViewer::viewedMessagesChanged,
-            this, &MainWidget::onViewedMessagesChanged);
-    messagesViewer->verticalScrollBar()->setValue(messagesViewer->verticalScrollBar()->maximum());
+    // connect(messagesViewer, &MessagesViewer::resized,
+    //         this, &MainWidget::onMessagesViewerResized);
+    // connect(messagesViewer, &MessagesViewer::viewedMessagesChanged,
+    //         this, &MainWidget::onViewedMessagesChanged);
+    // messagesViewer->verticalScrollBar()->setValue(messagesViewer->verticalScrollBar()->maximum());
 
     finishRequest();
 }
@@ -405,17 +430,50 @@ void MainWidget::onGetChatLastMessageIdResultReceived(const QString &id, const E
         finishRequest();
     }
 
-    if(messagesViewer->viewedIds().empty()){
-        auto request = std::make_unique<GetChatMessagesNearIdRequest>(id, PRELOAD_IDS_COUNT, 0, true);
+    chatLastMessageId = id;
+
+    if(chatFirstMessageId.isEmpty()){
+        auto request = std::make_unique<Request>(RequestType::GetChatFirstMessageId);
         pushRequest(std::move(request));
         finishRequest();
         return;
     }
 
-    auto lastDisplayedMessageId = messagesViewer->viewedIds().front();
+    if(messagesViewer->viewedIds().empty()){
+        auto request = std::make_unique<GetChatMessagesNearIdRequest>(id, PRELOAD_MESSAGES_NUMBER + 5, 0, true);
+        pushRequest(std::move(request));
+        finishRequest();
+        return;
+    }
+
+    if(!sentMessageId.isEmpty()){
+        auto lastLoadedMessageModelIndex = messageModel->index(messageModel->rowCount() - 1);
+        auto lastLoadedMessageIdLongLong = lastLoadedMessageModelIndex.data(MessageDataRole::Id).toULongLong();
+        auto sentMessageIdLongLong = sentMessageId.toULongLong();
+
+        if(sentMessageIdLongLong > lastLoadedMessageIdLongLong){
+            auto messagesToLoadToBefore = sentMessageIdLongLong - lastLoadedMessageIdLongLong;
+            if(messagesToLoadToBefore > PRELOAD_MESSAGES_NUMBER + 5){
+                messagesToLoadToBefore = PRELOAD_MESSAGES_NUMBER + 5;
+            }
+            auto request = std::make_unique<GetChatMessagesNearIdRequest>(sentMessageId, messagesToLoadToBefore, PRELOAD_MESSAGES_NUMBER + 5, true);
+            pushRequest(std::move(request));
+            finishRequest();
+            return;
+        }
+        else{
+            auto request = std::make_unique<GetChatMessagesNearIdRequest>(sentMessageId, PRELOAD_MESSAGES_NUMBER + 5, PRELOAD_MESSAGES_NUMBER + 5, true);
+            finishRequest();
+            return;
+        }
+    }
+
+    auto lastDisplayedMessageId = messagesViewer->viewedIds().back();
     auto index = messageModel->findIdIndex(lastDisplayedMessageId);
-    if(messageModel->rowCount() - 1 - index < PRELOAD_IDS_COUNT){
-        auto request = std::make_unique<GetChatMessagesNearIdRequest>(id, 0, 0, true);
+    if(messageModel->rowCount() - 1 - index < PRELOAD_MESSAGES_NUMBER){
+        auto lastMessageModelIndex = messageModel->index(messageModel->rowCount() - 1);
+        auto lastModelMessageId = lastMessageModelIndex.data(MessageDataRole::Id).toString();
+        auto request = std::make_unique<GetChatMessagesNearIdRequest>(lastModelMessageId, 0, PRELOAD_MESSAGES_NUMBER, true);
         pushRequest(std::move(request));
     }
     finishRequest();
@@ -432,23 +490,22 @@ void MainWidget::onGetChatFirstMessageIdResultReceived(const QString &id, const 
         finishRequest();
     }
 
-    if(availableMessageIds.back() == id){
-        finishRequest();
-    }
+    chatFirstMessageId = id;
 
-    if(messagesViewer->viewedIds().empty()){
-        auto request = std::make_unique<GetChatMessagesNearIdRequest>(id, 0, PRELOAD_IDS_COUNT, true);
+    if(chatLastMessageId.isEmpty()){
+        auto request = std::make_unique<Request>(RequestType::GetChatFirstMessageId);
         pushRequest(std::move(request));
         finishRequest();
         return;
     }
 
-    auto firstDisplayedMessageId = messagesViewer->viewedIds().back();
-    auto index = messageModel->findIdIndex(firstDisplayedMessageId);
-    if(index - PRELOAD_IDS_COUNT <= 0){
-        auto request = std::make_unique<GetChatMessagesNearIdRequest>(id, 0, 0, true);
+    if(messagesViewer->viewedIds().empty()){
+        auto request = std::make_unique<GetChatMessagesNearIdRequest>(chatLastMessageId, PRELOAD_MESSAGES_NUMBER + 5, 0, true);
         pushRequest(std::move(request));
+        finishRequest();
+        return;
     }
+
     finishRequest();
 }
 
@@ -463,10 +520,19 @@ void MainWidget::onGetChatMessgesNearIdReceived(const std::vector<ChatMessageDat
     }
 
     if(chatMessages.empty()){
+        sentMessageId.clear();
         finishRequest();
+        return;
     }
 
     messageModel->addMessages(chatMessages);
+
+    messagesViewer->updateGeometry();
+
+    if(!sentMessageId.isEmpty()){
+        QCoreApplication::postEvent(messagesViewer, new ScrollToMessageIdEvent(sentMessageId), Qt::LowEventPriority);
+        sentMessageId.clear();
+    }
 
     finishRequest();
 }
@@ -485,8 +551,8 @@ void MainWidget::onTcpClientStopped()
 
 void MainWidget::onChatUpdated()
 {
-    auto request = std::make_unique<Request>(RequestType::ChatHistory);
-    pushRequest(std::move(request));
+    auto lastMessageIdRequest = std::make_unique<Request>(RequestType::GetChatLastMessageId);
+    pushRequest(std::move(lastMessageIdRequest));
 }
 
 void MainWidget::onServerReceivedBadRequest(const ErrorInfo &errorInfo)
@@ -530,12 +596,6 @@ void MainWidget::onSettingsWidgetCanceled()
     }
 }
 
-void MainWidget::onMessagesViewerResized()
-{
-    messagesViewer->verticalScrollBar()->setValue(messagesViewer->verticalScrollBar()->maximum());
-    disconnect(messagesViewer, &MessagesViewer::resized, this, &MainWidget::onMessagesViewerResized);
-}
-
 void MainWidget::onViewedMessagesChanged()
 {
     for(auto& request: requestQueue){
@@ -544,20 +604,40 @@ void MainWidget::onViewedMessagesChanged()
         }
     }
 
-    auto viewedIndexes = messagesViewer->viewedIndexes();
-    auto lastViewedMessageIndex = viewedIndexes.front();
-    if(lastViewedMessageIndex < messageModel->rowCount() - 1 - PRELOAD_IDS_COUNT){
-        auto id = messageModel->data(messageModel->index(messageModel->rowCount() - 1), MessageDataRole::Id).toString();
-        auto request = std::make_unique<GetChatMessagesNearIdRequest>(id, 0, PRELOAD_IDS_COUNT, false);
-        pushRequest(std::move(request));
-        return;
+    if(!chatLastMessageId.isEmpty()){
+        auto lastMessageId = messageModel->index(messageModel->rowCount() - 1).data(MessageDataRole::Id).toString();
+        if(lastMessageId != chatLastMessageId){
+            auto lastViewedMessageModelIndex = messagesViewer->lastViewedMessagePersistentModelIndex();
+            if(!lastViewedMessageModelIndex.isValid()){
+                qWarning() << "Last viewed message model index is invalid!";
+                return;
+            }
+            auto lastViewedMessageIndex = lastViewedMessageModelIndex.row();
+            if(lastViewedMessageIndex > messageModel->rowCount() - 1 - PRELOAD_MESSAGES_NUMBER){
+                auto id = messageModel->index(messageModel->rowCount() - 1).data(MessageDataRole::Id).toString();
+                auto request = std::make_unique<GetChatMessagesNearIdRequest>(id, 0, PRELOAD_MESSAGES_NUMBER, false);
+                pushRequest(std::move(request));
+                return;
+            }
+        }
     }
-    auto firstViewedMessageIndex = viewedIndexes.back();
-    if(firstViewedMessageIndex < PRELOAD_IDS_COUNT){
-        auto id = messageModel->data(messageModel->index(0), MessageDataRole::Id).toString();
-        auto request = std::make_unique<GetChatMessagesNearIdRequest>(id, PRELOAD_IDS_COUNT, 0, false);
-        pushRequest(std::move(request));
-        return;
+
+    if(!chatFirstMessageId.isEmpty()){
+        auto firstMessageId = messageModel->index(0).data(MessageDataRole::Id).toString();
+        if(firstMessageId != chatFirstMessageId){
+            auto firstViewedMessageModelIndex = messagesViewer->firstViewedMessagePersistentModelIndex();
+            if(!firstViewedMessageModelIndex.isValid()){
+                qWarning() << "First viewed message model index is invalid!";
+                return;
+            }
+            auto firstViewedMessageIndex = firstViewedMessageModelIndex.row();
+            if(firstViewedMessageIndex < PRELOAD_MESSAGES_NUMBER){
+                auto id = messageModel->index(0).data(MessageDataRole::Id).toString();
+                auto request = std::make_unique<GetChatMessagesNearIdRequest>(id, PRELOAD_MESSAGES_NUMBER, 0, false);
+                pushRequest(std::move(request));
+                return;
+            }
+        }
     }
 }
 
@@ -663,7 +743,7 @@ void MainWidget::processTopRequest()
 
 void MainWidget::warn(QWidget *parent, const char *title, const char *msg, const ErrorInfo &errorInfo)
 {
-    qWarning() << msg << " Error: " << errorInfo;
+    writeWarningToConsole(title, msg, errorInfo);
     QMessageBox::warning(parent,
                          tr(title),
                          tr(msg));

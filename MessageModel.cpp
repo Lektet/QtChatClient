@@ -4,8 +4,6 @@
 
 #include "MessageDataRole.h"
 
-#include <ranges>
-
 #include <QDebug>
 
 const QString MESSAGE_USERNAME_KEY = "Username";
@@ -15,8 +13,8 @@ const QString MESSAGE_POST_TIME_KEY = "Time";
 
 MessagesModel::MessagesModel(QObject *parent) :
     QAbstractListModel{parent},
-    minId(0),
-    maxId(0)
+    minId(-1),
+    maxId(-1)
 {
 
 }
@@ -83,50 +81,76 @@ void MessagesModel::addMessages(std::vector<ChatMessageData> messagesToAdd)
         return;
     }
 
+    qulonglong id = 0;
+    for(auto& msg: messagesToAdd){
+        auto nextId = msg.id.toULongLong();
+        if(nextId < id){
+            return;
+        }
+        id = nextId;
+    }
+
     if(messages.empty()){
-        beginInsertRows(QModelIndex(), 0, messagesToAdd.size());
+        minId = messagesToAdd.front().id.toULongLong();
+        maxId = messagesToAdd.back().id.toULongLong();
+        beginInsertRows(QModelIndex(), 0, messagesToAdd.size() - 1);
         messages.insert(messages.begin(), messagesToAdd.begin(), messagesToAdd.end());
         endInsertRows();
         return;
     }
 
-    auto firstMessageToAddId = messagesToAdd.front().id.toULongLong();
-    if(firstMessageToAddId > maxId){
-        maxId = messagesToAdd.back().id.toULongLong();
-        beginInsertRows(QModelIndex(), rowCount(), rowCount() + messagesToAdd.size());
-        for(const auto& message :messagesToAdd){
-            messages.push_back(std::move(message));
-        }
-        endInsertRows();
-        return;
-    }
-
     auto lastMessageToAddId = messagesToAdd.back().id.toULongLong();
-    if(lastMessageToAddId < minId){
-        minId = firstMessageToAddId;
-        beginInsertRows(QModelIndex(), 0, messagesToAdd.size());
-        for(const auto& message : std::ranges::views::reverse(messagesToAdd)){
-            messages.push_front(std::move(message));
-        }
-        endInsertRows();
-        return;
-    }
-
-    int i = 0;
-    for(auto it = messages.begin(); it <= messages.end(); ++it, ++i){
-        auto msgId = it->id.toULongLong();
-        if(msgId > firstMessageToAddId){
-            if(msgId <= lastMessageToAddId){
-                qWarning() << "Messages to insert have unsuitable id!";
-                return;
+    if(lastMessageToAddId > maxId){
+        maxId = lastMessageToAddId;
+        int insertPos = messages.size();
+        qDebug() << "messages.size(): " << messages.size();
+        std::vector<ChatMessageData> messagesToAppend;
+        auto messagesIt = messages.end() - 1;
+        for(auto it = messagesToAdd.rbegin(); it != messagesToAdd.rend(); ++it){
+            if(it->id == messagesIt->id){
+                if(messagesToAppend.size() > 0){
+                    beginInsertRows(QModelIndex(), insertPos, insertPos + messagesToAppend.size() - 1);
+                    messages.insert(messagesIt + 1, messagesToAppend.begin(), messagesToAppend.end());
+                    endInsertRows();
+                    messagesToAppend.clear();
+                    messagesIt = std::find_if(messages.begin(), messages.end(), [it](const ChatMessageData& data){
+                        return data.id == it->id;
+                    });
+                }
+                if(messagesIt == messages.begin()){
+                    insertPos = 0;
+                    continue;
+                }
+                --messagesIt;
+                --insertPos;
             }
-
-            beginInsertRows(QModelIndex(), i, messagesToAdd.size());
-            messages.insert(it, messagesToAdd.begin(), messagesToAdd.end());
+            else{
+                messagesToAppend.push_back(*it);
+            }
+        }
+        if(messagesToAppend.size() != 0){
+            beginInsertRows(QModelIndex(), insertPos, insertPos + messagesToAppend.size() - 1);
+            messages.insert(messagesIt + 1, messagesToAppend.begin(), messagesToAppend.end());
             endInsertRows();
-            break;
         }
     }
+
+    auto firstMessageToAddId = messagesToAdd.front().id.toULongLong();
+    if(firstMessageToAddId < minId){
+        minId = firstMessageToAddId;
+        insertMessagesAsc(messages.begin(), 0, messagesToAdd);
+    }
+
+    int insertPos = 0;
+    MessagesDeque::iterator messagesIt;
+    for(auto it = messages.begin(); it != messages.end(); ++it){
+        if(it->id.toULongLong() >= firstMessageToAddId){
+            return;
+        }
+        messagesIt = it;
+        ++insertPos;
+    }
+    insertMessagesAsc(messagesIt, insertPos, messagesToAdd);
 }
 
 void MessagesModel::removeMessages(const int from, int count)
@@ -171,4 +195,36 @@ quint64 MessagesModel::findIdIndex(const QString &element)
         return data.id == element;
     });
     return std::distance(messages.begin(), it);
+}
+
+void MessagesModel::insertMessagesAsc(MessagesDeque::iterator messagesIt, qulonglong insertPos, std::vector<ChatMessageData> newMessages)
+{
+    std::vector<ChatMessageData> messagesToAppend;
+    for(auto it = newMessages.begin(); it != newMessages.end(); ++it){
+        if(it->id == messagesIt->id){
+            if(messagesToAppend.size() > 0){
+                beginInsertRows(QModelIndex(), insertPos, insertPos + messagesToAppend.size() - 1);
+                messages.insert(messagesIt, messagesToAppend.begin(), messagesToAppend.end());
+                endInsertRows();
+                messagesToAppend.clear();
+                messagesIt = std::find_if(messages.begin(), messages.end(), [it](const ChatMessageData& data){
+                    return data.id == it->id;
+                });
+            }
+            if(messagesIt == messages.end()){
+                insertPos = messages.size();
+                continue;
+            }
+            ++messagesIt;
+            ++insertPos;
+        }
+        else{
+            messagesToAppend.push_back(*it);
+        }
+    }
+    if(messagesToAppend.size() != 0){
+        beginInsertRows(QModelIndex(), insertPos, insertPos + messagesToAppend.size() - 1);
+        messages.insert(messagesIt, messagesToAppend.begin(), messagesToAppend.end());
+        endInsertRows();
+    }
 }

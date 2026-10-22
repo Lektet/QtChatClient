@@ -1,4 +1,3 @@
-#include "UserRole.h"
 #include <UserManagmentWidget.h>
 
 #include <QVBoxLayout>
@@ -8,6 +7,7 @@
 #include <QRegularExpressionValidator>
 
 #include "Constants.h"
+#include "UserRole.h"
 
 const QString ERROR_LABEL_STYLE = "QLabel{"
                                   "color: red;"

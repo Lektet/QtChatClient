@@ -19,16 +19,18 @@ public:
 
     void setModel(const QAbstractListModel *modelToSet);
 
+    QPersistentModelIndex lastViewedMessagePersistentModelIndex() const;
+    QPersistentModelIndex firstViewedMessagePersistentModelIndex() const;
+
     std::vector<QString> viewedIds() const;
     std::vector<int> viewedIndexes() const;
+
+    virtual bool event(QEvent *e) override;
 
 signals:
     void messagesIdsAbouttoBeViewed(const quint64 fromId, const quint64 toId);
     void resized();
     void viewedMessagesChanged();
-
-protected:
-    virtual void resizeEvent(QResizeEvent *event) override;
 
 private:
     const QAbstractListModel* model;
@@ -36,9 +38,15 @@ private:
     QWidget* mainWidget;
     QVBoxLayout* mainWidgetLayout;
 
-
     std::list<QWidget*> messageWidgets;
     std::vector<QWidget*> viewedMessages;
+
+    bool newMessagesAreAddedAfterCurrent;
+    int oldScrollPos;
+    int oldScrollMaximum;
+    int scrollToIndex;
+
+    bool scrollToBottom;
 
     void fillFromModel();
     void onRowsInserted(const QModelIndex &parent, int first, int last);
@@ -46,6 +54,9 @@ private:
     void onDataChanged(const QModelIndex &topLeft, const QModelIndex &bottomRight, const QVector<int> &roles = QVector<int>());
 
     void onScrollbarValueChanged(int value);
+    void onScrollbarRangeChanged(int min, int max);
+
+    // void scrollToBottom();
 
     QWidget* createMessageWidget(const QModelIndex& modelIndex);
 };
