@@ -12,6 +12,7 @@
 #include <QLineEdit>
 #include <QTextEdit>
 #include <QPushButton>
+#include <QTimer>
 #include <QUuid>
 
 #include "ChatMessageData.h"
@@ -163,6 +164,8 @@ private:
     QTextEdit* messageField;
     QPushButton* sendButton;
 
+    QTimer* serverResponseTimer;
+
     UserManagmentWidget* userManagmentWidget;
 
     std::unique_ptr<SettingsWidget> settingsWidget;
@@ -201,6 +204,8 @@ private slots:
     void onStartedSuccessfully();
     void onStoppedOnConnectionError(const QAbstractSocket::SocketError errorCode);
     void onTcpClientStopped();
+
+    void onServerResponseTimeout();
 
     void onNewSessionRequestResultReceived(const QUuid& receivedUserId,
                                            const QUuid& receivedSessionId,

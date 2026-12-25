@@ -42,6 +42,8 @@ const QString CHAT_HISTORY_VIEW_STYLE = "QListView::item:selected{"
 
 const int PRELOAD_MESSAGES_NUMBER = 10;
 
+const int SERVER_RESPONSE_TIMEOUT = 10000;
+
 const std::set<Settings> settingsRequiringReconnect = {
     Settings::Username,
     Settings::Password,
@@ -78,6 +80,7 @@ MainWidget::MainWidget(QWidget *parent)
     messageErrorLabel(new QLabel(tr("Message empty!"))),
     messageField(new QTextEdit()),
     sendButton(new QPushButton(tr("sendButton"))),
+    serverResponseTimer(new QTimer(this)),
     userManagmentWidget(new UserManagmentWidget()),
     settingsWidget(std::make_unique<SettingsWidget>()),
     tcpClient(new TcpClient(this)),
@@ -92,6 +95,11 @@ MainWidget::MainWidget(QWidget *parent)
     qRegisterMetaType<std::vector<ChatMessageData>>();
 
     connect(sendButton, &QPushButton::pressed, this, &MainWidget::onSendButtonPressed);
+
+    serverResponseTimer->setSingleShot(true);
+    serverResponseTimer->setInterval(SERVER_RESPONSE_TIMEOUT);
+    connect(serverResponseTimer, &QTimer::timeout, this, &MainWidget::onServerResponseTimeout);
+
     connect(settingsAction, &QAction::triggered, this, [this](){
         setDisabled(true);
         settingsWidget->show();
@@ -549,6 +557,11 @@ void MainWidget::onTcpClientStopped()
     settingsWidget->show();
 }
 
+void MainWidget::onServerResponseTimeout()
+{
+    finishRequest();
+}
+
 void MainWidget::onChatUpdated()
 {
     auto lastMessageIdRequest = std::make_unique<Request>(RequestType::GetChatLastMessageId);
@@ -670,6 +683,7 @@ void MainWidget::onAddUserResultReceived(const ErrorInfo &errorInfo)
 
 void MainWidget::finishRequest()
 {
+    serverResponseTimer->stop();
     currentRequest = nullptr;
     processTopRequest();
 }
@@ -738,6 +752,9 @@ void MainWidget::processTopRequest()
         if(!requestQueue.empty()){
             processTopRequest();
         }
+    }
+    else{
+        serverResponseTimer->start();
     }
 }
 

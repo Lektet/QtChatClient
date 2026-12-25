@@ -22,6 +22,8 @@
 #include "ErrorInfo.h"
 #include "NotificationType.h"
 
+#include "GetChatMessagesResponseMessage.h"
+
 #include "TcpDataTransmitter.h"
 
 #include "ChatMessageData.h"
@@ -158,7 +160,7 @@ void TcpClientWorker::processTopRequest()//TODO: Process top request through eve
 {
     auto request = requestQueue.front();
     qDebug() << "Type of message to send: " << messageTypeToString(request.message->getMessageType());
-    if(!TcpDataTransmitter::sendData(request.message->toJson().toJson(), *workerSocket.get())){
+    if(!TcpDataTransmitter::sendData(request.message->toJsonDocument().toJson(), *workerSocket.get())){
         qWarning() << "Chat request failed";
         return;
     }
